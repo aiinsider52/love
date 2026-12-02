@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Для тебя ♥</title>
+<meta property="og:title" content="Для тебя есть сообщение ♥">
+<meta property="og:description" content="Открой меня ♥">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,600&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden;
+    -webkit-user-select: none; user-select: none; touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: fixed; inset: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #heart { filter: drop-shadow(0 0 6px rgba(255, 30, 90, .55)); }
+  #heartWrap { position: absolute; inset: 0; will-change: transform; }
+  #heartWrap.beat { animation: beat 1.3s ease-in-out infinite; }
+  @keyframes beat {
+    0%   { transform: scale(1); }
+    14%  { transform: scale(1.07); }
+    28%  { transform: scale(1); }
+    42%  { transform: scale(1.045); }
+    70%  { transform: scale(1); }
+    100% { transform: scale(1); }
+  }
+  #veil {
+    position: absolute; transform: translate(-50%, -50%); opacity: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,.85) 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,0) 72%);
+  }
+  #msg {
+    position: absolute; transform: translate(-50%, -50%); opacity: 0;
+    font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-weight: 600;
+    line-height: 1; white-space: nowrap; text-align: center; color: #fff;
+    text-shadow: 0 0 10px rgba(255, 90, 150, .95), 0 0 26px rgba(255, 30, 90, .75);
+  }
+  #msg .s { color: #ff6fa3; text-shadow: 0 0 8px rgba(255, 40, 110, .9); }
+  #msg.done { animation: glow 1.3s ease-in-out infinite; }
+  @keyframes glow {
+    0%, 28%, 100% { text-shadow: 0 0 10px rgba(255,90,150,.95), 0 0 26px rgba(255,30,90,.75); }
+    14% { text-shadow: 0 0 14px rgba(255,140,190,1), 0 0 40px rgba(255,40,110,.95), 0 0 70px rgba(255,20,80,.5); }
+  }
+  #intro {
+    position: absolute; left: max(24px, 8vw); top: 42%; margin: 0;
+    font: 400 15px/1.7 "JetBrains Mono", ui-monospace, Menlo, monospace;
+    color: #3dff8a; text-shadow: 0 0 8px rgba(61, 255, 138, .7);
+    white-space: pre; transition: opacity .6s ease;
+  }
+  #intro .cur { display: inline-block; width: .6em; height: 1.05em; vertical-align: -.15em; background: #3dff8a; animation: blink .9s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
+    text-align: center; font: 400 12px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .08em;
+    color: rgba(255, 110, 160, .55); opacity: 0; transition: opacity 1.2s ease;
+  }
+  #hint.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="rain"></canvas>
+  <div id="heartWrap">
+    <div id="veil"></div>
+    <canvas id="heart"></canvas>
+    <div id="msg"></div>
+  </div>
+  <pre id="intro"></pre>
+  <div id="hint">нажми, чтобы повторить ↻</div>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const rain = $('rain'), heart = $('heart'), wrap = $('heartWrap'), msg = $('msg'),
+        intro = $('intro'), hint = $('hint'), veil = $('veil');
+  const rc = rain.getContext('2d'), hc = heart.getContext('2d');
+
+  const GL = 'アァカサタナハマヤャラワガザダバパイィキシチニヒミリギジビピウゥクスツヌフムユュルグズブプエェケセテネヘメレゲゼデベペオォコソトノホモヨョロヲゴゾドボポッン0123456789';
+  const RU = 'абвгдеёжзийклмнопрстуфхцчшщыэюя';
+  const FINAL = 'Я тебя люблю';
+  const LINES = ['> входящее сообщение...', '> расшифровка'];
+  const rg = s => s[(Math.random() * s.length) | 0];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mix = (a, b, k) => [0, 1, 2].map(i => Math.round(a[i] + (b[i] - a[i]) * k));
+  const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+  // timeline, seconds
+  const T = { rain: 2.2, introOut: 2.5, outline: 3.4, fill: 5.0, done: 8.9, text: 9.0, beat: 11.0, hint: 12.6 };
+  const STEP = 0.045;
+  const G_BODY = [0, 230, 95], G_HEAD = [210, 255, 225];
+  const R_BODY = [255, 40, 105], R_HEAD = [255, 215, 230];
+  const WHITE = [255, 255, 255];
+
+  // classic implicit heart, y up
+  const F = (x, y) => { const a = x * x + y * y - 1; return a * a * a - x * x * y * y * y; };
+
+  let W, H, DPR, CELL, COLS, ROWS, S, cx, cy, ty, cells, map, drops, clock, last, acc, st;
+
+  function layout() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    for (const c of [rain, heart]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    rc.setTransform(DPR, 0, 0, DPR, 0, 0); hc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    CELL = clamp(Math.round(Math.min(W, H) / 30), 11, 20);
+    COLS = Math.ceil(W / CELL); ROWS = Math.ceil(H / CELL);
+    S = Math.min(W * 0.9, H * 0.62) / 2.3;
+    cx = W / 2; cy = H * 0.47 + 0.12 * S;
+    wrap.style.transformOrigin = `${cx}px ${cy - 0.12 * S}px`;
+
+    const inside = (c, r) => {
+      if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return false;
+      return F(((c + .5) * CELL - cx) / S, (cy - (r + .5) * CELL) / S) <= 0;
+    };
+    cells = []; map = new Map();
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (!inside(c, r)) continue;
+      const x = ((c + .5) * CELL - cx) / S, y = (cy - (r + .5) * CELL) / S;
+      const outline = !(inside(c - 1, r) && inside(c + 1, r) && inside(c, r - 1) && inside(c, r + 1));
+      // outline is traced from the bottom tip up both sides; fill sparkles in afterwards
+      const ang = Math.atan2(Math.abs(x), -(y - 0.25)) / Math.PI;
+      const ready = outline ? T.outline + ang * 2.3 + Math.random() * 0.35
+                            : T.fill + Math.random() * 2.6;
+      let col, alpha;
+      if (outline) { col = [255, 85, 145]; alpha = 1; }
+      else {
+        const hl = Math.exp(-((x + 0.45) ** 2 + (y - 0.75) ** 2) / 0.15);
+        const k = 0.6 + 0.4 * clamp((y + 1) / 2.24, 0, 1);
+        col = mix([200, 20, 70].map(v => v * k), [255, 175, 205], hl * 0.8);
+        alpha = 0.92;
+      }
+      const cell = { c, r, x: (c + .5) * CELL, y: (r + .5) * CELL, outline, ready,
+                     locked: false, lockT: 0, ch: rg(GL), col, alpha, inText: false };
+      cells.push(cell); map.set(r * COLS + c, cell);
+    }
+    rc.font = `400 ${CELL * 0.9}px "JetBrains Mono", monospace`;
+    hc.font = `700 ${CELL * 0.92}px "JetBrains Mono", monospace`;
+    for (const ctx of [rc, hc]) { ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
+    rc.fillStyle = '#000'; rc.fillRect(0, 0, W, H);
+    fit();
+  }
+
+  function fit() {
+    ty = cy - 0.28 * S;
+    let fs = 0.3 * S;
+    const keep = msg.innerHTML;
+    msg.style.width = 'auto'; msg.style.fontSize = fs + 'px'; msg.textContent = FINAL;
+    let w = msg.offsetWidth;
+    const maxW = 1.55 * S;
+    if (w > maxW) { fs *= maxW / w; msg.style.fontSize = fs + 'px'; w = msg.offsetWidth; }
+    msg.innerHTML = keep;
+    msg.style.width = w + 'px'; msg.style.left = cx + 'px'; msg.style.top = ty + 'px';
+    Object.assign(veil.style, { left: cx + 'px', top: ty + 'px', width: w * 1.5 + 'px', height: fs * 2.6 + 'px' });
+    for (const cell of cells)
+      cell.inText = Math.abs(cell.x - cx) < w / 2 + CELL * 0.6 && Math.abs(cell.y - ty) < fs * 0.62;
+  }
+
+  function makeDrops() {
+    drops = [];
+    for (let c = 0; c < COLS; c++)
+      drops.push({ c, r: -Math.random() * ROWS * 1.2, v: 0.55 + Math.random() * 0.6, last: -1, ch: '' });
+  }
+
+  // extra drops over the heart so it builds quickly
+  function boost() {
+    const cols = new Set(cells.map(c => c.c));
+    for (const c of cols) for (let i = 0; i < 2; i++)
+      drops.push({ c, r: -Math.random() * ROWS * 0.6 - i * ROWS * 0.4, v: 0.7 + Math.random() * 0.5, last: -1, ch: '', extra: true });
+  }
+
+  function lock(cell, t) { cell.locked = true; cell.lockT = t; cell.ch = rg(GL); }
+
+  function step(t) {
+    const k = clamp((t - 3) / 5, 0, 1);
+    const body = mix(G_BODY, R_BODY, k), head = mix(G_HEAD, R_HEAD, k);
+    const after = t > T.done;
+    const dim = after ? Math.max(0.35, 1 - (t - T.done) * 0.4) : 1;
+    rc.fillStyle = after ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.085)';
+    rc.fillRect(0, 0, W, H);
+    for (const d of drops) {
+      d.r += d.v;
+      const row = Math.floor(d.r);
+      if (row !== d.last) {
+        if (d.last >= 0 && d.last < ROWS) {
+          rc.fillStyle = rgb(body, 0.9 * dim);
+          rc.fillText(d.ch, d.c * CELL + CELL / 2, d.last * CELL + CELL / 2);
+        }
+        if (row >= 0 && row < ROWS) {
+          d.ch = after && Math.random() < 0.05 ? '♥' : rg(GL);
+          rc.fillStyle = rgb(head, dim);
+          rc.fillText(d.ch, d.c * CELL + CELL / 2, row * CELL + CELL / 2);
+          const cell = map.get(row * COLS + d.c);
+          if (cell && !cell.locked && t >= cell.ready) lock(cell, t);
+        }
+        d.last = row;
+      }
+      if (row >= ROWS + 2) {
+        if (d.extra) d.dead = true;
+        else if (Math.random() > 0.96) { d.r = -Math.random() * 12; d.last = -1; d.v = 0.55 + Math.random() * 0.6; }
+      }
+    }
+    if (drops.some(d => d.dead)) drops = drops.filter(d => !d.dead);
+    if (t >= T.outline)
+      for (const cell of cells) if (!cell.locked && t >= cell.ready + 0.9) lock(cell, t);
+  }
+
+  function drawHeart(t) {
+    hc.clearRect(0, 0, W, H);
+    const textK = clamp((t - T.text + 0.4) / 0.8, 0, 1);
+    veil.style.opacity = textK;
+    // dark backing so the heart reads as a solid shape over the rain
+    hc.fillStyle = 'rgba(28,0,10,0.78)';
+    for (const cell of cells) if (cell.locked) hc.fillRect(cell.x - CELL / 2, cell.y - CELL / 2, CELL, CELL);
+    for (const cell of cells) {
+      if (!cell.locked) continue;
+      if (Math.random() < 0.012) cell.ch = rg(GL);
+      const age = t - cell.lockT;
+      let col = cell.col, a = cell.alpha;
+      if (age < 0.35) { col = mix(WHITE, cell.col, age / 0.35); a = 1; }
+      if (cell.inText) a *= 1 - 0.82 * textK;
+      hc.fillStyle = rgb(col, a);
+      hc.fillText(cell.ch, cell.x, cell.y);
+    }
+  }
+
+  function drawIntro(t) {
+    if (st.introGone) return;
+    if (t >= T.introOut) { intro.style.opacity = 0; st.introGone = true; return; }
+    const n1 = clamp(Math.floor((t - 0.3) / 0.045), 0, LINES[0].length);
+    const n2 = clamp(Math.floor((t - 1.5) / 0.05), 0, LINES[1].length);
+    let html = LINES[0].slice(0, n1);
+    if (t >= 1.45) html += '\n' + LINES[1].slice(0, n2);
+    intro.innerHTML = html + '<span class="cur"></span>';
+  }
+
+  function scrambleText(t) {
+    if (t < T.text) return;
+    const lt = t - T.text;
+    if (!st.res) { fit(); st.res = [...FINAL].map((_, i) => 0.35 + i * 0.09 + Math.random() * 0.35); }
+    msg.style.opacity = Math.min(1, lt / 0.4);
+    if (st.textDone) return;
+    let html = '', all = true;
+    [...FINAL].forEach((ch, i) => {
+      if (ch === ' ') { html += ' '; return; }
+      if (lt >= st.res[i]) html += ch;
+      else { all = false; html += `<span class="s">${rg(RU)}</span>`; }
+    });
+    msg.innerHTML = html;
+    if (all) { st.textDone = true; msg.classList.add('done'); }
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    clock += dt; const t = clock;
+    drawIntro(t);
+    if (!st.boosted && t >= T.outline - 0.6) { st.boosted = true; boost(); }
+    acc += dt;
+    while (acc >= STEP) { acc -= STEP; if (t >= T.rain) step(t); }
+    drawHeart(t);
+    if (Math.floor(t / 0.06) !== st.tick) { st.tick = Math.floor(t / 0.06); scrambleText(t); }
+    if (t >= T.beat && !wrap.classList.contains('beat')) wrap.classList.add('beat');
+    if (t >= T.hint && !st.canReplay) { st.canReplay = true; hint.classList.add('show'); }
+    requestAnimationFrame(frame);
+  }
+
+  function start() {
+    clock = 0; acc = 0;
+    st = { boosted: false, canReplay: false, introGone: false, res: null, textDone: false, tick: -1 };
+    wrap.classList.remove('beat'); msg.classList.remove('done'); hint.classList.remove('show');
+    msg.style.opacity = 0; msg.innerHTML = ''; intro.style.opacity = 1; intro.innerHTML = '';
+    layout(); makeDrops();
+  }
+
+  let resizeT, lastW = 0, lastH = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => {
+      if (Math.abs(innerWidth - lastW) < 2 && Math.abs(innerHeight - lastH) < 80) return;
+      lastW = innerWidth; lastH = innerHeight;
+      layout(); makeDrops();
+      if (st.boosted) boost();
+      for (const cell of cells) if (clock >= cell.ready + 0.9) { cell.locked = true; cell.lockT = -10; }
+    }, 200);
+  });
+
+  document.addEventListener('pointerdown', () => { if (st.canReplay) start(); });
+
+  lastW = innerWidth; lastH = innerHeight;
+  start();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!st.res) fit(); });
+  last = performance.now();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
