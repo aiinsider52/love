@@ -39,7 +39,13 @@
     line-height: 1; white-space: nowrap; text-align: center; color: #fff;
     text-shadow: 0 0 10px rgba(255, 90, 150, .95), 0 0 26px rgba(255, 30, 90, .75);
   }
-  #msg .s { color: #ff6fa3; text-shadow: 0 0 8px rgba(255, 40, 110, .9); }
+  #msg .s, #sub .s { color: #ff6fa3; text-shadow: 0 0 8px rgba(255, 40, 110, .9); }
+  #sub {
+    position: absolute; transform: translateX(-50%); opacity: 0;
+    font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-weight: 600;
+    line-height: 1.1; white-space: nowrap; text-align: center; color: #ffc2d8;
+    text-shadow: 0 0 8px rgba(255, 60, 120, .85), 0 0 22px rgba(255, 30, 90, .45);
+  }
   #msg.done { animation: glow 1.3s ease-in-out infinite; }
   @keyframes glow {
     0%, 28%, 100% { text-shadow: 0 0 10px rgba(255,90,150,.95), 0 0 26px rgba(255,30,90,.75); }
@@ -69,6 +75,7 @@
     <canvas id="heart"></canvas>
     <div id="msg"></div>
   </div>
+  <div id="sub"></div>
   <pre id="intro"></pre>
   <div id="hint">нажми, чтобы повторить ↻</div>
 </div>
@@ -76,12 +83,13 @@
 (() => {
   const $ = id => document.getElementById(id);
   const rain = $('rain'), heart = $('heart'), wrap = $('heartWrap'), msg = $('msg'),
-        intro = $('intro'), hint = $('hint'), veil = $('veil');
+        intro = $('intro'), hint = $('hint'), veil = $('veil'), sub = $('sub');
   const rc = rain.getContext('2d'), hc = heart.getContext('2d');
 
   const GL = 'アァカサタナハマヤャラワガザダバパイィキシチニヒミリギジビピウゥクスツヌフムユュルグズブプエェケセテネヘメレゲゼデベペオォコソトノホモヨョロヲゴゾドボポッン0123456789';
   const RU = 'абвгдеёжзийклмнопрстуфхцчшщыэюя';
   const FINAL = 'Я тебя люблю';
+  const SUB = 'прости дурака глупого';
   const LINES = ['> входящее сообщение...', '> расшифровка'];
   const rg = s => s[(Math.random() * s.length) | 0];
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -89,7 +97,7 @@
   const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
   // timeline, seconds
-  const T = { rain: 2.2, introOut: 2.5, outline: 3.4, fill: 5.0, done: 8.9, text: 9.0, beat: 11.0, hint: 12.6 };
+  const T = { rain: 2.2, introOut: 2.5, outline: 3.4, fill: 5.0, done: 8.9, text: 9.0, beat: 11.0, sub: 11.4, hint: 14.2 };
   const STEP = 0.045;
   const G_BODY = [0, 230, 95], G_HEAD = [210, 255, 225];
   const R_BODY = [255, 40, 105], R_HEAD = [255, 215, 230];
@@ -154,6 +162,13 @@
     msg.innerHTML = keep;
     msg.style.width = w + 'px'; msg.style.left = cx + 'px'; msg.style.top = ty + 'px';
     Object.assign(veil.style, { left: cx + 'px', top: ty + 'px', width: w * 1.5 + 'px', height: fs * 2.6 + 'px' });
+    // subtitle under the heart tip (tip is at y = -1 in heart space)
+    sub.style.fontSize = Math.min(0.15 * S, W * 0.06) + 'px';
+    const keepS = sub.innerHTML;
+    sub.style.width = 'auto'; sub.textContent = SUB;
+    const sw = sub.offsetWidth;
+    sub.innerHTML = keepS;
+    Object.assign(sub.style, { width: sw + 'px', left: cx + 'px', top: cy + S * 1.2 + 'px' });
     for (const cell of cells)
       cell.inText = Math.abs(cell.x - cx) < w / 2 + CELL * 0.6 && Math.abs(cell.y - ty) < fs * 0.62;
   }
@@ -236,24 +251,31 @@
     intro.innerHTML = html + '<span class="cur"></span>';
   }
 
-  function scrambleText(t) {
-    if (t < T.text) return;
-    const lt = t - T.text;
-    if (!st.res) { fit(); st.res = [...FINAL].map((_, i) => 0.35 + i * 0.09 + Math.random() * 0.35); }
-    msg.style.opacity = Math.min(1, lt / 0.4);
-    if (st.textDone) return;
+  // matrix-style decode: random letters settle into the real text one by one
+  function decode(el, text, t0, t, key, gap) {
+    if (t < t0) return;
+    const lt = t - t0;
+    if (!st[key]) st[key] = [...text].map((_, i) => 0.35 + i * gap + Math.random() * 0.35);
+    el.style.opacity = Math.min(1, lt / 0.4);
+    if (st[key + 'Done']) return;
     let html = '', all = true;
-    [...FINAL].forEach((ch, i) => {
+    [...text].forEach((ch, i) => {
       if (ch === ' ') { html += ' '; return; }
-      if (lt >= st.res[i]) html += ch;
+      if (lt >= st[key][i]) html += ch;
       else { all = false; html += `<span class="s">${rg(RU)}</span>`; }
     });
-    msg.innerHTML = html;
-    if (all) { st.textDone = true; msg.classList.add('done'); }
+    el.innerHTML = html;
+    if (all) { st[key + 'Done'] = true; el.classList.add('done'); }
+  }
+
+  function scrambleText(t) {
+    if (t >= T.text && !st.fitted) { st.fitted = true; fit(); }
+    decode(msg, FINAL, T.text, t, 'm', 0.09);
+    decode(sub, SUB, T.sub, t, 's', 0.06);
   }
 
   function frame(now) {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const dt = Math.min(0.25, (now - last) / 1000); last = now;
     clock += dt; const t = clock;
     drawIntro(t);
     if (!st.boosted && t >= T.outline - 0.6) { st.boosted = true; boost(); }
@@ -268,9 +290,9 @@
 
   function start() {
     clock = 0; acc = 0;
-    st = { boosted: false, canReplay: false, introGone: false, res: null, textDone: false, tick: -1 };
-    wrap.classList.remove('beat'); msg.classList.remove('done'); hint.classList.remove('show');
-    msg.style.opacity = 0; msg.innerHTML = ''; intro.style.opacity = 1; intro.innerHTML = '';
+    st = { boosted: false, canReplay: false, introGone: false, fitted: false, tick: -1 };
+    wrap.classList.remove('beat'); msg.classList.remove('done'); sub.classList.remove('done'); hint.classList.remove('show');
+    msg.style.opacity = 0; msg.innerHTML = ''; sub.style.opacity = 0; sub.innerHTML = ''; intro.style.opacity = 1; intro.innerHTML = '';
     layout(); makeDrops();
   }
 
@@ -290,7 +312,7 @@
 
   lastW = innerWidth; lastH = innerHeight;
   start();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!st.res) fit(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!st.fitted) fit(); });
   last = performance.now();
   requestAnimationFrame(frame);
 })();
